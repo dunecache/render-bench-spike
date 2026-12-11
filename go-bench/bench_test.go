@@ -115,3 +115,41 @@ func BenchmarkChromaHighlightFenceOnce(b *testing.B) {
 		_ = buf.String()
 	}
 }
+
+func listFixture() string {
+	var sb strings.Builder
+	for i := 0; i < 2000; i++ {
+		fmt.Fprintf(&sb, "- item %d with some **bold** text and `code` inline here\n", i)
+	}
+	return sb.String()
+}
+
+func BenchmarkGlamourList2000(b *testing.B) {
+	r := newRenderer()
+	src := listFixture()
+	b.ReportAllocs()
+	for b.Loop() {
+		out, err := r.Render(src)
+		if err != nil { b.Fatal(err) }
+		_ = out
+	}
+}
+
+// Paragraph-at-a-time growth with a full glamour render per flush:
+// the prose analogue of the fence quadratic.
+func BenchmarkGlamourProseGrowth(b *testing.B) {
+	r := newRenderer()
+	full := prose()
+	paras := strings.SplitAfter(full, "\n\n")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		acc := ""
+		for _, p := range paras {
+			acc += p
+			out, err := r.Render(acc)
+			if err != nil { b.Fatal(err) }
+			_ = out
+		}
+	}
+}

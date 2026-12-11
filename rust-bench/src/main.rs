@@ -83,7 +83,66 @@ fn bench<F: FnMut() -> String>(label: &str, reps: usize, mut f: F) {
     println!("{:52} median {:9.2} ms  min {:9.2} ms  out {} B ({} reps)", label, times[times.len()/2], times[0], lens, reps);
 }
 
+fn wrap_text(text: &str, width: usize, out: &mut String) {
+    let mut col = 0usize;
+    for word in text.split_whitespace() {
+        let wl = word.chars().count();
+        if col > 0 && col + 1 + wl > width { out.push('\n'); col = 0; }
+        if col > 0 { out.push(' '); col += 1; }
+        out.push_str(word); col += wl;
+    }
+    out.push_str("\n\n");
+}
+
+// Fair e2e: pulldown parse -> styled (bold/code) + word-wrapped text,
+// fences through syntect. Simpler theme than glamour, same feature set.
+fn render_e2e(ss: &SyntaxSet, theme: &syntect::highlighting::Theme, md: &str) -> String {
+    use pulldown_cmark::{CodeBlockKind, Tag, TagEnd};
+    let mut out = String::with_capacity(md.len() * 3);
+    let mut buf = String::new();
+    let mut in_fence = false;
+    let mut hl: Option<HighlightLines> = None;
+    for ev in Parser::new(md) {
+        match ev {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                if matches!(kind, CodeBlockKind::Fenced(_)) {
+                    let syntax = ss.find_syntax_by_token("go").unwrap();
+                    hl = Some(HighlightLines::new(syntax, theme));
+                    in_fence = true;
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => { in_fence = false; hl = None; }
+            Event::Text(t) => {
+                if in_fence {
+                    if let Some(h) = hl.as_mut() {
+                        let segs: Vec<(Style, &str)> = h.highlight_line(&t, ss).unwrap();
+                        segs_to_ansi(&segs, &mut out);
+                    } else { out.push_str(&t); }
+                } else { buf.push_str(&t); }
+            }
+            Event::Code(t) => { buf.push_str(&format!("\x1b[36m{}\x1b[0m", t)); }
+            Event::Start(Tag::Strong) => buf.push_str("\x1b[1m"),
+            Event::End(TagEnd::Strong) => buf.push_str("\x1b[0m"),
+            Event::Start(Tag::Item) => buf.push_str("- "),
+            Event::End(TagEnd::Paragraph) | Event::End(TagEnd::Item) => {
+                if !buf.trim().is_empty() { wrap_text(&buf, 120, &mut out); buf.clear(); }
+            }
+            _ => {}
+        }
+    }
+    if in_fence {
+        if let Some(h) = hl.as_mut() {
+            let segs: Vec<(Style, &str)> = h.highlight_line("", ss).unwrap();
+            segs_to_ansi(&segs, &mut out);
+        }
+    }
+    out
+}
+
+fn noop() -> bool { std::env::args().any(|a| a == "noop") }
+
 fn main() {
+    if noop() { println!("noop"); return; }
     let ss = SyntaxSet::load_defaults_newlines();
     let ts = ThemeSet::load_defaults();
     let theme = &ts.themes["base16-ocean.dark"];
@@ -121,5 +180,18 @@ fn main() {
             }
         }
         println!("fence growth to {} B: {:46} {:9.2} ms total (out {} B)", fence.len(), label, t.elapsed().as_secs_f64()*1000.0, acc.len());
+    bench("E2E prose pulldown+wrap+style", 20, || render_e2e(&ss, theme, &prose));
+    bench("E2E list pulldown+wrap+style", 20, || render_e2e(&ss, theme, &list));
+    bench("E2E fence pulldown+syntect+wrap", 20, || render_e2e(&ss, theme, &fence));
+    // prose growth, full e2e re-render per paragraph flush
+    {
+        let t = Instant::now();
+        let mut acc = String::new();
+        for para in prose.split_inclusive("\n\n") {
+            acc.push_str(para);
+            std::hint::black_box(render_e2e(&ss, theme, &acc));
+        }
+        println!("prose growth: {:46} {:9.2} ms total", "full e2e re-render per flush", t.elapsed().as_secs_f64()*1000.0);
+    }
     }
 }

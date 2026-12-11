@@ -29,17 +29,23 @@ jobs:
         working-directory: go-bench
         run: |
           go mod tidy
-          go test -run '^$' -bench 'Benchmark(GlamourProse144KB|GlamourFenceFull|GoldmarkParseWalkProse|ChromaHighlightFenceOnce)' -benchtime=3x -benchmem -count=1 . 2>&1 | tee ../go-bench-${{ matrix.arch }}.txt
+          go test -run '^$' -bench 'Benchmark(GlamourProse144KB|GlamourFenceFull|GlamourList2000|GoldmarkParseWalkProse|ChromaHighlightFenceOnce)' -benchtime=5x -benchmem -count=5 . 2>&1 | tee ../go-bench-${{ matrix.arch }}.txt
       - name: Bench (fence growth, 1 rep — quadratic workload)
         working-directory: go-bench
         run: |
-          go test -run '^$' -bench 'BenchmarkGlamourFenceGrowth' -benchtime=1x -benchmem -count=1 -timeout 25m . 2>&1 | tee ../go-growth-${{ matrix.arch }}.txt
+          go test -run '^$' -bench 'Benchmark(GlamourFenceGrowth|GlamourProseGrowth)' -benchtime=1x -benchmem -count=1 -timeout 25m . 2>&1 | tee ../go-growth-${{ matrix.arch }}.txt
+      - name: Footprint (noop binary size + peak RSS)
+        run: |
+          go build -o noop-go ./go-bench/cmd/noop
+          ls -l noop-go
+          /usr/bin/time -v ./noop-go 2>&1 | grep -E 'Maximum resident|Elapsed' | tee go-footprint-${{ matrix.arch }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: go-${{ matrix.arch }}
           path: |
             go-bench-${{ matrix.arch }}.txt
             go-growth-${{ matrix.arch }}.txt
+            go-footprint-${{ matrix.arch }}.txt
 
   rust:
     name: Rust pulldown/syntect (${{ matrix.arch }})
@@ -64,7 +70,13 @@ jobs:
         run: |
           cargo build --release
           ./target/release/render-bench-rust 2>&1 | tee ../rust-bench-${{ matrix.arch }}.txt
+      - name: Footprint (noop binary size + peak RSS)
+        run: |
+          ls -l rust-bench/target/release/render-bench-rust
+          /usr/bin/time -v ./rust-bench/target/release/render-bench-rust noop 2>&1 | grep -E 'Maximum resident|Elapsed' | tee rust-footprint-${{ matrix.arch }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: rust-${{ matrix.arch }}
-          path: rust-bench-${{ matrix.arch }}.txt
+          path: |
+            rust-bench-${{ matrix.arch }}.txt
+            rust-footprint-${{ matrix.arch }}.txt
