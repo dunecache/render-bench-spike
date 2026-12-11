@@ -1,0 +1,11 @@
+[package]
+name = "render-bench-rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+pulldown-cmark = "0.13"
+syntect = "5"
+
+[profile.release]
+opt-level = 3

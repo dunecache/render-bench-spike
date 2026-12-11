@@ -1,0 +1,70 @@
+name: render-bench
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  go:
+    name: Go glamour/goldmark/chroma (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+      - name: Runner info
+        run: |
+          echo "runner=$RUNNER_NAME os=$ImageOS arch=$(uname -m)"; nproc; grep -m1 'model name' /proc/cpuinfo || true
+          free -m | head -2
+      - name: Bench (single-shot workloads, 3 reps)
+        working-directory: go-bench
+        run: |
+          go mod tidy
+          go test -run '^$' -bench 'Benchmark(GlamourProse144KB|GlamourFenceFull|GoldmarkParseWalkProse|ChromaHighlightFenceOnce)' -benchtime=3x -benchmem -count=1 . 2>&1 | tee ../go-bench-${{ matrix.arch }}.txt
+      - name: Bench (fence growth, 1 rep — quadratic workload)
+        working-directory: go-bench
+        run: |
+          go test -run '^$' -bench 'BenchmarkGlamourFenceGrowth' -benchtime=1x -benchmem -count=1 -timeout 25m . 2>&1 | tee ../go-growth-${{ matrix.arch }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-${{ matrix.arch }}
+          path: |
+            go-bench-${{ matrix.arch }}.txt
+            go-growth-${{ matrix.arch }}.txt
+
+  rust:
+    name: Rust pulldown/syntect (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Runner info
+        run: |
+          echo "runner=$RUNNER_NAME os=$ImageOS arch=$(uname -m)"; nproc; grep -m1 'model name' /proc/cpuinfo || true
+          free -m | head -2
+      - name: Bench
+        working-directory: rust-bench
+        run: |
+          cargo build --release
+          ./target/release/render-bench-rust 2>&1 | tee ../rust-bench-${{ matrix.arch }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-${{ matrix.arch }}
+          path: rust-bench-${{ matrix.arch }}.txt
